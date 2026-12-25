@@ -16,9 +16,135 @@
  */
 
 import {QuantizerCelebi} from '../quantize/quantizer_celebi.js';
-import {Score} from '../score/score.js';
+import {Score, ScoreOptions} from '../score/score.js';
 
 import {argbFromRgb} from './color_utils.js';
+
+/**
+ * Options for extracting ranked source colors from an image or pixel buffer.
+ */
+export interface ImageSourceColorOptions extends ScoreOptions {
+  /**
+   * Maximum width/height to downscale the image to before quantization.
+   * Omit or set <= 0 to sample at native dimensions.
+   */
+  maxDimension?: number;
+  /**
+   * Maximum number of quantized clusters passed to QuantizerCelebi (default 128).
+   */
+  maxColors?: number;
+  /**
+   * When true, falls back to unfiltered scoring (`filter: false`) if the image
+   * contains no sufficiently chromatic colors (e.g., pure grayscale images).
+   */
+  allowMonochromeFallback?: boolean;
+}
+
+/**
+ * Get ranked source colors from an image (useful for multi-color 2026 CMF
+ * schemes or palette pickers).
+ *
+ * @param image The image element
+ * @param options Optional scoring, downscaling, and monochrome fallback options
+ * @return Ranked source colors in ARGB format
+ */
+export async function sourceColorsFromImage(
+    image: HTMLImageElement,
+    options?: ImageSourceColorOptions): Promise<number[]> {
+  const imageBytes = await new Promise<Uint8ClampedArray>((resolve, reject) => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) {
+      reject(new Error('Could not get canvas context'));
+      return;
+    }
+    const loadCallback = () => {
+      const sourceWidth = image.naturalWidth || image.width;
+      const sourceHeight = image.naturalHeight || image.height;
+      let rect = [0, 0, sourceWidth, sourceHeight];
+      const area = image.dataset['area'];
+      if (area && /^\d+(\s*,\s*\d+){3}$/.test(area)) {
+        rect = area.split(/\s*,\s*/).map(s => {
+          // tslint:disable-next-line:ban
+          return parseInt(s, 10);
+        });
+      }
+      const [sx, sy, sw, sh] = rect;
+      const maxDim = options?.maxDimension;
+      let targetWidth = Math.max(1, sw);
+      let targetHeight = Math.max(1, sh);
+      if (maxDim && maxDim > 0 && Math.max(sw, sh) > maxDim) {
+        const scale = maxDim / Math.max(sw, sh);
+        targetWidth = Math.max(1, Math.round(sw * scale));
+        targetHeight = Math.max(1, Math.round(sh * scale));
+      }
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      context.drawImage(image, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
+      resolve(context.getImageData(0, 0, targetWidth, targetHeight).data);
+    };
+    const errorCallback = () => {
+      reject(new Error('Image load failed'));
+    };
+    if (image.complete && (image.naturalWidth > 0 || image.width > 0)) {
+      loadCallback();
+    } else {
+      image.onload = loadCallback;
+      image.onerror = errorCallback;
+    }
+  });
+
+  return sourceColorsFromImageBytes(imageBytes, options);
+}
+
+/**
+ * Get ranked source colors from image bytes.
+ *
+ * @param imageBytes The RGBA image bytes
+ * @param options Optional scoring and monochrome fallback options
+ * @return Ranked source colors in ARGB format
+ */
+export function sourceColorsFromImageBytes(
+    imageBytes: Uint8ClampedArray,
+    options?: ImageSourceColorOptions): number[] {
+  const pixels: number[] = [];
+  for (let i = 0; i < imageBytes.length; i += 4) {
+    const r = imageBytes[i];
+    const g = imageBytes[i + 1];
+    const b = imageBytes[i + 2];
+    const a = imageBytes[i + 3];
+    if (a < 255) {
+      continue;
+    }
+    const argb = argbFromRgb(r, g, b);
+    pixels.push(argb);
+  }
+
+  const maxColors = options?.maxColors ?? 128;
+  const result = QuantizerCelebi.quantize(pixels, maxColors);
+  const scoreOptions: ScoreOptions = {};
+  if (options?.desired !== undefined) {
+    scoreOptions.desired = options.desired;
+  }
+  if (options?.fallbackColorARGB !== undefined) {
+    scoreOptions.fallbackColorARGB = options.fallbackColorARGB;
+  }
+  if (options?.filter !== undefined) {
+    scoreOptions.filter = options.filter;
+  }
+
+  if (options?.allowMonochromeFallback && scoreOptions.filter !== false) {
+    const sentinel = 0;
+    const ranked = Score.score(
+        result, {...scoreOptions, filter: true, fallbackColorARGB: sentinel});
+    if (ranked.length > 0 && ranked[0] === sentinel) {
+      return Score.score(result, {...scoreOptions, filter: false});
+    }
+    return ranked;
+  }
+
+  return Score.score(result, scoreOptions);
+}
 
 /**
  * Get the source color from an image.

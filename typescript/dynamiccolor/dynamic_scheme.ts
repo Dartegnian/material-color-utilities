@@ -61,7 +61,7 @@ export type Platform = 'phone'|'watch';
  *     for backgrounds & surfaces.
  * @param errorPalette Given a tone, produces a reddish, colorful, color.
  */
-interface DynamicSchemeOptions {
+export interface DynamicSchemeOptions {
   sourceColorHct?: Hct;
   sourceColorHcts?: Hct[];
   variant: Variant;
@@ -95,7 +95,8 @@ interface DynamicSchemePalettesDelegate {
 
   getTertiaryPalette:
       (variant: Variant, sourceColorHct: Hct, isDark: boolean,
-       platform: Platform, contrastLevel: number) => TonalPalette;
+       platform: Platform, contrastLevel: number,
+       secondarySourceColorHct?: Hct) => TonalPalette;
 
   getNeutralPalette:
       (variant: Variant, sourceColorHct: Hct, isDark: boolean,
@@ -107,7 +108,8 @@ interface DynamicSchemePalettesDelegate {
 
   getErrorPalette:
       (variant: Variant, sourceColorHct: Hct, isDark: boolean,
-       platform: Platform, contrastLevel: number) => TonalPalette | undefined;
+       platform: Platform, contrastLevel: number,
+       secondarySourceColorHct?: Hct) => TonalPalette | undefined;
 }
 
 /**
@@ -117,7 +119,7 @@ interface DynamicSchemePalettesDelegate {
  * with the theme style. Used by DynamicColor to resolve into a color.
  */
 export class DynamicScheme {
-  static readonly DEFAULT_SPEC_VERSION = '2025';
+  static readonly DEFAULT_SPEC_VERSION = '2026';
   static readonly DEFAULT_PLATFORM = 'phone';
 
   /**
@@ -236,7 +238,9 @@ export class DynamicScheme {
     this.isDark = args.isDark;
     this.platform = args.platform ?? 'phone';
     this.specVersion = DynamicScheme.maybeFallbackSpecVersion(
-        args.specVersion ?? '2021', this.variant, this.platform);
+        args.specVersion ?? DynamicScheme.DEFAULT_SPEC_VERSION, this.variant,
+        this.platform);
+    const secondarySourceColorHct = this.sourceColorHcts[1];
     this.primaryPalette = args.primaryPalette ??
         getSpec(this.specVersion)
             .getPrimaryPalette(
@@ -251,7 +255,7 @@ export class DynamicScheme {
         getSpec(this.specVersion)
             .getTertiaryPalette(
                 this.variant, this.sourceColorHct, this.isDark, this.platform,
-                this.contrastLevel);
+                this.contrastLevel, secondarySourceColorHct);
     this.neutralPalette = args.neutralPalette ??
         getSpec(this.specVersion)
             .getNeutralPalette(
@@ -266,7 +270,7 @@ export class DynamicScheme {
         getSpec(this.specVersion)
             .getErrorPalette(
                 this.variant, this.sourceColorHct, this.isDark, this.platform,
-                this.contrastLevel) ??
+                this.contrastLevel, secondarySourceColorHct) ??
         TonalPalette.fromHueAndChroma(25.0, 84.0);
 
     this.colors = new MaterialDynamicColors();
@@ -1122,13 +1126,120 @@ class DynamicSchemePalettesDelegateImpl2025 extends
   }
 }
 
+/**
+ * A delegate for the palettes of a DynamicScheme in the 2026 spec.
+ */
+class DynamicSchemePalettesDelegateImpl2026 extends
+    DynamicSchemePalettesDelegateImpl2025 {
+  override getPrimaryPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number): TonalPalette {
+    if (variant === Variant.CMF) {
+      return TonalPalette.fromHueAndChroma(
+          sourceColorHct.hue, sourceColorHct.chroma);
+    }
+    return super.getPrimaryPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  override getSecondaryPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number): TonalPalette {
+    if (variant === Variant.CMF) {
+      return TonalPalette.fromHueAndChroma(
+          sourceColorHct.hue, sourceColorHct.chroma * 0.5);
+    }
+    return super.getSecondaryPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  override getTertiaryPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number,
+      secondarySourceColorHct?: Hct): TonalPalette {
+    if (variant === Variant.CMF) {
+      const secondary = secondarySourceColorHct ?? sourceColorHct;
+      return sourceColorHct.toInt() === secondary.toInt() ?
+          TonalPalette.fromHueAndChroma(
+              sourceColorHct.hue, sourceColorHct.chroma * 0.75) :
+          TonalPalette.fromHueAndChroma(secondary.hue, secondary.chroma);
+    }
+    return super.getTertiaryPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  override getNeutralPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number): TonalPalette {
+    if (variant === Variant.CMF) {
+      return TonalPalette.fromHueAndChroma(
+          sourceColorHct.hue, sourceColorHct.chroma * 0.2);
+    }
+    return super.getNeutralPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  override getNeutralVariantPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number): TonalPalette {
+    if (variant === Variant.CMF) {
+      return TonalPalette.fromHueAndChroma(
+          sourceColorHct.hue, sourceColorHct.chroma * 0.2);
+    }
+    return super.getNeutralVariantPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  override getErrorPalette(
+      variant: Variant, sourceColorHct: Hct, isDark: boolean,
+      platform: Platform, contrastLevel: number,
+      secondarySourceColorHct?: Hct): TonalPalette|undefined {
+    if (variant === Variant.CMF) {
+      const secondary = secondarySourceColorHct ?? sourceColorHct;
+      return TonalPalette.fromHueAndChroma(
+          DynamicSchemePalettesDelegateImpl2026.getCmfErrorHue(
+              sourceColorHct.hue, secondary.hue),
+          Math.max(sourceColorHct.chroma, 50.0));
+    }
+    return super.getErrorPalette(
+        variant, sourceColorHct, isDark, platform, contrastLevel);
+  }
+
+  private static getCmfErrorHue(primaryHue: number, tertiaryHue: number):
+      number {
+    if (primaryHue <= 8) {
+      return tertiaryHue <= 24 ? 28 : (tertiaryHue <= 32 ? 16 : 20);
+    } else if (primaryHue <= 16) {
+      return tertiaryHue <= 24 ? 32 : (tertiaryHue <= 32 ? 20 : 24);
+    } else if (primaryHue <= 20) {
+      return tertiaryHue <= 28 ? 32 : (tertiaryHue <= 32 ? 24 : 28);
+    } else if (primaryHue <= 28) {
+      return tertiaryHue <= 24 ? 32 : 16;
+    } else if (primaryHue <= 32) {
+      return tertiaryHue <= 20 ? 24 : (tertiaryHue <= 28 ? 16 : 20);
+    } else if (primaryHue <= 40) {
+      return (tertiaryHue > 20 && tertiaryHue <= 28) ? 16 : 24;
+    } else if (primaryHue <= 152) {
+      return (tertiaryHue > 24 && tertiaryHue <= 36) ? 20 : 32;
+    } else if (primaryHue <= 272) {
+      return (tertiaryHue > 20 && tertiaryHue <= 28) ? 16 : 24;
+    } else {
+      return (tertiaryHue > 12 && tertiaryHue <= 28) ? 32 : 16;
+    }
+  }
+}
+
 const spec2021 = new DynamicSchemePalettesDelegateImpl2021();
 const spec2025 = new DynamicSchemePalettesDelegateImpl2025();
+const spec2026 = new DynamicSchemePalettesDelegateImpl2026();
 
 /**
  * Returns the DynamicSchemePalettesDelegate for the given spec version.
  */
 function getSpec(specVersion: SpecVersion):
     DynamicSchemePalettesDelegate {
+  if (specVersion === '2026') {
+    return spec2026;
+  }
   return specVersion === '2025' ? spec2025 : spec2021;
 }

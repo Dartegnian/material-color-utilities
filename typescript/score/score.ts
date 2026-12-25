@@ -27,7 +27,7 @@ import * as math from '../utils/math_utils.js';
  *         hues that are not used often enough, and colors that are effectively
  *         grayscale.
  */
-declare interface ScoreOptions {
+export interface ScoreOptions {
   desired?: number;
   fallbackColorARGB?: number;
   filter?: boolean;
